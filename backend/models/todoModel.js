@@ -1,56 +1,49 @@
-import { createClient } from '@supabase/supabase-js';
+import fetch from 'node-fetch';
 import 'dotenv/config';
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
 
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
+async function supabaseRequest(endpoint, options = {}) {
+  const url = `${supabaseUrl}/rest/v1/${endpoint}`;
+  const headers = {
+    apikey: supabaseAnonKey,
+    Authorization: `Bearer ${supabaseAnonKey}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=representation',
+  };
 
-async function getTodos(code) {
-  const { data, error } = await supabase
-    .from('todo_lists')
-    .select('todos')
-    .eq('code', code);
+  const response = await fetch(url, { ...options, headers });
 
-  if (error) {
-    console.error('Error fetching todos:', error);
-    throw new Error(error.message);
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Supabase error ${response.status}: ${error}`);
   }
 
+  if (response.status === 204) return null;
+  return response.json();
+}
+
+async function getTodos(code) {
+  const data = await supabaseRequest(`todo_lists?code=eq.${code}&select=todos`);
   return data[0]?.todos || [];
 }
 
 async function saveTodos(code, todos) {
-  const { data: existing, error: selectError } = await supabase
-    .from('todo_lists')
-    .select('code')
-    .eq('code', code);
-
-  if (selectError) {
-    console.error('Error checking for existing todos:', selectError);
-    throw new Error(selectError.message);
-  }
+  const existing = await supabaseRequest(`todo_lists?code=eq.${code}&select=code`);
 
   if (existing.length === 0) {
-    const { error: insertError } = await supabase
-      .from('todo_lists')
-      .insert({ code, todos, updated_at: new Date().toISOString() });
-    
-    if (insertError) {
-      console.error('Error inserting todos:', insertError);
-      throw new Error(insertError.message);
-    }
+    await supabaseRequest('todo_lists', {
+      method: 'POST',
+      body: JSON.stringify({ code, todos, updated_at: new Date().toISOString() }),
+    });
   } else {
-    const { error: updateError } = await supabase
-      .from('todo_lists')
-      .update({ todos, updated_at: new Date().toISOString() })
-      .eq('code', code);
-
-    if (updateError) {
-      console.error('Error updating todos:', updateError);
-      throw new Error(updateError.message);
-    }
+    await supabaseRequest(`todo_lists?code=eq.${code}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ todos, updated_at: new Date().toISOString() }),
+    });
   }
+
   return true;
 }
 
